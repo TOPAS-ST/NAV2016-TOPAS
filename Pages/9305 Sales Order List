@@ -2,10 +2,10 @@ OBJECT Page 9305 Sales Order List
 {
   OBJECT-PROPERTIES
   {
-    Date=03.08.22;
-    Time=15:30:00;
+    Date=18.07.25;
+    Time=12:00:00;
     Modified=Yes;
-    Version List=NAVW19.00.00.44974,TOP1.05;
+    Version List=NAVW19.00.00.44974,SNCX90.66.0.129,TOP1.05;
   }
   PROPERTIES
   {
@@ -22,6 +22,8 @@ OBJECT Page 9305 Sales Order List
     OnOpenPage=VAR
                  SalesSetup@1000 : Record 311;
                  CRMIntegrationManagement@1001 : Codeunit 5330;
+                 "--- SNC XRechnung"@5163452 : Integer;
+                 SNCXXRechnungManagement@5163453 : Codeunit 5163452;
                BEGIN
                  IF UserMgt.GetSalesFilter <> '' THEN BEGIN
                    FILTERGROUP(2);
@@ -37,9 +39,16 @@ OBJECT Page 9305 Sales Order List
                  //TOPAS 08.09.17 ST - Cursor an die 1. Stelle +
                  IF FINDFIRST THEN ;
                  //TOPAS -
+
+                 // ------------------------- SNCX -------------------------------- Start 05.02.2025
+                 SNCXRechnungFieldsAndActionsVisibleGlobal := SNCXXRechnungManagement.TestXRechnungActive();
+                 // ------------------------- SNCX -------------------------------- Stop 05.02.2025
                END;
 
-    OnAfterGetRecord=BEGIN
+    OnAfterGetRecord=VAR
+                       "--- SNC XRechnung"@5163452 : Integer;
+                       SNCXXRechnungManagement@5163453 : Codeunit 5163452;
+                     BEGIN
                        //TOPAS 30.06.17 ST - W„hrungscode wird eingef„rbt +
                        currency_style := TOPAS_Funktionen.SetCurrencyColor("Currency Code");
                        //27.11.20 ST - Gebietscode wird eingef„rbt
@@ -47,6 +56,11 @@ OBJECT Page 9305 Sales Order List
                        IF "Territory Code" = 'SYSTEM' THEN
                          territory_style := 'StrongAccent';
                        //TOPAS -
+                       // ------------------------- SNCX -------------------------------- Start 05.02.2025
+                       SNCXRechnungActiveGlobal := FALSE;
+                       IF SNCXXRechnungManagement.TestCustomerActive(Rec."Bill-to Customer No.") THEN
+                         SNCXRechnungActiveGlobal := TRUE;
+                       // ------------------------- SNCX -------------------------------- Stop 05.02.2025
                      END;
 
     OnAfterGetCurrRecord=BEGIN
@@ -103,6 +117,53 @@ OBJECT Page 9305 Sales Order List
                                   No.=FIELD(No.),
                                   Document Line No.=CONST(0);
                       Image=ViewComments }
+      { 5163452 ;2   ;Action    ;
+                      Name=Test XRechnung SNC;
+                      CaptionML=[DEU=Test fr E-Rechnung;
+                                 ENU=Test for E-Rechnung];
+                      ToolTipML=[DEU=Testen Sie den Beleg fr E-Rechnung vor dem Buchen.;
+                                 ENU=Test the document for E-Rechnung before post.];
+                      Promoted=Yes;
+                      Visible=SNCXRechnungFieldsAndActionsVisibleGlobal;
+                      PromotedIsBig=Yes;
+                      Image=TestFile;
+                      PromotedCategory=Category5;
+                      OnAction=VAR
+                                 SalesHeader@5163452 : Record 36;
+                                 TempSNCXXRechnungErrorLog@5163453 : TEMPORARY Record 5163455;
+                                 SNCXXRechnungManagement@5163454 : Codeunit 5163452;
+                                 TestOKMsg@5163456 : TextConst 'DEU=Der Test fr E-Rechnung war erfolgreich.;ENU=The test for E-Rechnung was successful.';
+                                 SNCXSalesHeaderTestMgmt@1108100000 : Codeunit 5163473;
+                               BEGIN
+                                 // ------------------------- SNCX -------------------------------- Start 15.07.2025
+                                 CurrPage.SETSELECTIONFILTER(SalesHeader);
+                                 IF SalesHeader.COUNT > 1 THEN BEGIN
+                                   SalesHeader.FINDSET();
+                                   CLEAR(TempSNCXXRechnungErrorLog);
+                                   REPEAT
+                                     IF SNCXXRechnungManagement.TestCustomerActive(SalesHeader."Bill-to Customer No.") THEN
+                                       SNCXSalesHeaderTestMgmt.TestSalesHeaderFromActionForBatch(
+                                         SalesHeader,
+                                         FALSE,
+                                         TRUE,
+                                         TempSNCXXRechnungErrorLog
+                                       );
+                                   UNTIL SalesHeader.NEXT() = 0;
+
+                                   TempSNCXXRechnungErrorLog.RESET();
+                                   IF GUIALLOWED() THEN
+                                     IF NOT TempSNCXXRechnungErrorLog.ISEMPTY() THEN
+                                       PAGE.RUN(PAGE::"SNCX XRechnung Error Log", TempSNCXXRechnungErrorLog)
+                                     ELSE
+                                       MESSAGE(TestOKMsg);
+                                 END ELSE
+                                   IF SNCXXRechnungManagement.TestCustomerActive(Rec."Bill-to Customer No.") THEN
+                                     IF SNCXSalesHeaderTestMgmt.TestSalesHeaderFromAction(Rec, FALSE) THEN
+                                       IF GUIALLOWED() THEN
+                                         MESSAGE(TestOKMsg);
+                                 // ------------------------- SNCX -------------------------------- Stop 15.07.2025
+                               END;
+                                }
       { 9       ;1   ;ActionGroup;
                       CaptionML=[DEU=Belege;
                                  ENU=Documents];
@@ -400,6 +461,30 @@ OBJECT Page 9305 Sales Order List
                                  //TOPAS -
 
                                  SalesPostPrint.PostAndEmail(Rec);
+                               END;
+                                }
+      { 5163453 ;2   ;Action    ;
+                      Name=Post XRechnung SNC;
+                      CaptionML=[DEU=Buchen und E-Rechnung senden;
+                                 ENU=Post and Send E-Rechnung];
+                      ToolTipML=[DEU=Schlieát den Beleg ab und bereitet das Senden des E-Rechnungsbelegs per E-Mail vor.;
+                                 ENU=Finalize and prepare to send the document for E-Rechnung.];
+                      Promoted=Yes;
+                      Visible=SNCXRechnungFieldsAndActionsVisibleGlobal;
+                      PromotedIsBig=Yes;
+                      Image=PostSendTo;
+                      PromotedCategory=Process;
+                      OnAction=VAR
+                                 SalesHeader@5163452 : Record 36;
+                                 SNCXXRechnungSalesMgmt@1108100002 : Codeunit 5163472;
+                                 LinesInstructionMgt@5163457 : Codeunit 1320;
+                                 PostingOption@5163458 : 'Post,Post and send';
+                                 ReadyToPostQst@5163459 : TextConst 'DEU=%1 von %2 ausgew„hlten Auftr„gen sind fr die Buchung bereit. \M”chten Sie fortfahren und diese buchen?;ENU=%1 out of %2 selected orders are ready for post. \Do you want to continue and post them?';
+                               BEGIN
+                                 // ------------------------- SNCX -------------------------------- Start 15.07.2025
+                                 IF SNCXXRechnungSalesMgmt.TestCustomerForProcessingAndInsertSalesHeaderExtension(Rec, PostingOption::"Post and send") THEN
+                                   SendToPosting(CODEUNIT::"Sales-Post (Yes/No)");
+                                 // ------------------------- SNCX -------------------------------- Stop 15.07.2025
                                END;
                                 }
       { 1102601002;2 ;Action    ;
@@ -702,6 +787,14 @@ OBJECT Page 9305 Sales Order List
                 SourceExpr="Job Queue Status";
                 Visible=JobQueueActive }
 
+    { 5163454;2;Field     ;
+                Name=XRechnung Active;
+                CaptionML=[DEU=E-Rechnung Aktiv;
+                           ENU=E-Rechnung Active];
+                ToolTipML=[DEU=Gibt an, ob der Debitor fr E-Rechnung aktiviert ist.;
+                           ENU=Specifies whether the customer is activated for E-Rechnung.];
+                SourceExpr=SNCXRechnungActiveGlobal }
+
     { 1900000007;0;Container;
                 ContainerType=FactBoxArea }
 
@@ -747,6 +840,9 @@ OBJECT Page 9305 Sales Order List
       JobQueueActive@1004 : Boolean INDATASET;
       OpenApprovalEntriesExist@1006 : Boolean;
       CRMIntegrationEnabled@1002 : Boolean;
+      "--- SNC XRechnung"@5163452 : Integer;
+      SNCXRechnungFieldsAndActionsVisibleGlobal@5163453 : Boolean;
+      SNCXRechnungActiveGlobal@5163454 : Boolean;
       "***TOPAS_Var***"@1000000000 : Integer;
       TOPASBeleg_Pruefungen@1000000003 : Codeunit 50007;
       TOPAS_Funktionen@1000000002 : Codeunit 50006;
@@ -789,6 +885,21 @@ OBJECT Page 9305 Sales Order List
 
     BEGIN
     {
+      ---------------------------------------------------------------------------
+      Sievers-SNC GmbH & Co. KG
+      ---------------------------------------------------------------------------
+      Module:   SNC XRechnung    XRechnung specific modifications by Sievers-SNC
+      ---------------------------------------------------------------------------
+
+      Module Date         Change  Description
+      ---------------------------------------------------------------------------
+      SNCX   05.02.2025   SNCX    NEW Actions: "Test XRechnung SNC", "Post XRechnung SNC"
+                                  NEW: OnOpenPage Trigger: Variable SNCXXRechnungManagement added, Code added
+                                  NEW: OnAfterGetCurrRecord Trigger: Variable SNCXXRechnungManagement added, Code added
+                                  Global Variables: Variables SNCXRechnungFieldsAndActionsVisibleGlobal, SNCXRechnungActiveGlobal added
+                                  NEW: Field "XRechnung Active"
+      SNCX   15.07.2025   SNCX    CHANGE Actions: "Test XRechnung SNC", "Post XRechnung SNC"
+
       Lfd.Nr. Version   Datum       User  Beschreibung
       ===========================================================================
       1       TOP1.00   12.07.17    ST    Weitere Felder eingebaut und W„hrungscode wird eingef„rbt
